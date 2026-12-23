@@ -42,10 +42,10 @@ class MultipartPart:
     item_headers: list[tuple[bytes, bytes]] = field(default_factory=list)
 
 
-def _user_safe_decode(src: bytes | bytearray, codec: str) -> str:
+def _user_safe_decode(src: bytes | bytearray) -> str:
     try:
-        return src.decode(codec)
-    except (UnicodeDecodeError, LookupError):
+        return src.decode("utf-8")
+    except UnicodeDecodeError:
         return src.decode("latin-1")
 
 
@@ -169,7 +169,6 @@ class MultiPartParser:
         self._current_partial_header_name: bytes = b""
         self._current_partial_header_value: bytes = b""
         self._current_part = MultipartPart()
-        self._charset = ""
         self._file_parts_to_write: list[tuple[MultipartPart, bytes]] = []
         self._file_parts_to_finish: list[MultipartPart] = []
         self._files_to_close_on_error: list[SpooledTemporaryFile[bytes]] = []
@@ -192,7 +191,7 @@ class MultiPartParser:
             self.items.append(
                 (
                     self._current_part.field_name,
-                    _user_safe_decode(self._current_part.data, self._charset),
+                    _user_safe_decode(self._current_part.data),
                 )
             )
         else:
@@ -219,14 +218,14 @@ class MultiPartParser:
     def on_headers_finished(self) -> None:
         disposition, options = parse_options_header(self._current_part.content_disposition)
         try:
-            self._current_part.field_name = _user_safe_decode(options[b"name"], self._charset)
+            self._current_part.field_name = _user_safe_decode(options[b"name"])
         except KeyError:
             raise MultiPartException('The Content-Disposition header field "name" must be provided.')
         if b"filename" in options:
             self._current_files += 1
             if self._current_files > self.max_files:
                 raise MultiPartException(f"Too many files. Maximum number of files is {self.max_files}.")
-            filename = _user_safe_decode(options[b"filename"], self._charset)
+            filename = _user_safe_decode(options[b"filename"])
             tempfile = SpooledTemporaryFile(max_size=self.spool_max_size)
             self._files_to_close_on_error.append(tempfile)
             self._current_part.file = UploadFile(
@@ -247,10 +246,6 @@ class MultiPartParser:
     async def parse(self) -> FormData:
         # Parse the Content-Type header to get the multipart boundary.
         _, params = parse_options_header(self.headers["Content-Type"])
-        charset = params.get(b"charset", "utf-8")
-        if isinstance(charset, bytes):
-            charset = charset.decode("latin-1")
-        self._charset = charset
         try:
             boundary = params[b"boundary"]
         except KeyError:
